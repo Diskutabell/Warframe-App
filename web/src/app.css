@@ -1071,6 +1071,7 @@ details.more summary:hover { color: var(--text); }
 .inv-name { font-weight: 580; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .inv-meta { display: flex; gap: 10px; align-items: baseline; font-size: var(--t-12); }
 .inv-kind { color: var(--faint); }
+.inv-keep { color: var(--now); font-weight: 600; }
 .inv-count { font: 720 var(--t-18) / 1 var(--font); font-stretch: 87.5%; color: var(--text-2); font-variant-numeric: tabular-nums; }
 
 /* ------------------------------------------------------------------ the drawer */

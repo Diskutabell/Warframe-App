@@ -119,6 +119,10 @@ pub struct InventoryRow {
     pub price: Option<i64>,
     pub ducats: Option<i64>,
     pub slug: Option<String>,
+    /// Equipment only: mastered (null for everything else).
+    pub mastered: Option<bool>,
+    /// Copies that builds still to make consume (two Bronco Prime for an Akbronco Prime).
+    pub keep: i64,
 }
 
 #[derive(Serialize, TS)]
@@ -504,6 +508,10 @@ pub struct ItemDetail {
     pub drops: Vec<Drop>,
     pub drop_coverage: DropCoverage,
     pub requires: Vec<Required>,
+    /// The builds that consume this item, by name.
+    pub used_to_build: Vec<CraftUse>,
+    /// Copies the builds still to make consume.
+    pub keep: i64,
     pub resources: Vec<Ingredient>,
     pub disposition: Option<f64>,
     pub dots: Option<i64>,
@@ -551,6 +559,20 @@ pub struct Required {
     pub count: i64,
     pub status: Option<&'static str>,
     pub have: Option<i64>,
+}
+
+/// A build that consumes an item (the Akbronco Prime two Bronco Prime go into).
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct CraftUse {
+    pub uid: String,
+    pub name: String,
+    pub image: Option<String>,
+    /// Copies one build consumes.
+    pub count: i64,
+    pub status: &'static str,
+    /// Mastered, owned or building: it needs no copy any more.
+    pub done: bool,
 }
 
 /// A relic a part drops from, as the details panel lists it.
@@ -896,6 +918,7 @@ impl View {
         let Some(inv) = self.inv.as_deref() else {
             return InventoryView { items: Vec::new(), source: None, imported: None, currencies: None };
         };
+        let consumers = self.consumers();
         let mut rows: Vec<InventoryRow> = Vec::new();
         let mut row = |uid: &str, count: i64| {
             let (name, kind, image) = self.inventory_entry(uid);
@@ -911,6 +934,8 @@ impl View {
                 price: self.price(slug.as_deref(), false),
                 ducats: self.market.ducats(slug.as_deref()),
                 slug,
+                mastered: self.cat.items.get(uid).map(|it| self.item_status(it).status == "mastered"),
+                keep: self.copies_to_keep(consumers.get(uid).map_or(&[][..], Vec::as_slice)),
             });
         };
         for (uid, e) in &inv.equipment {
@@ -1021,6 +1046,31 @@ impl View {
 
     pub fn requires(&self, it: &Item) -> Vec<String> {
         it.components.iter().filter(|c| c.kind == ComponentKind::Item).map(|c| c.name.clone()).collect()
+    }
+
+    /// For each item another build consumes, those builds and how many copies each takes.
+    pub fn consumers(&self) -> HashMap<&str, Vec<(&Item, i64)>> {
+        let mut by: HashMap<&str, Vec<(&Item, i64)>> = HashMap::new();
+        for it in self.cat.items.values() {
+            for c in it.components.iter().filter(|c| c.kind == ComponentKind::Item && c.uid != it.uid) {
+                by.entry(c.uid.as_str()).or_default().push((it, c.count));
+            }
+        }
+        for uses in by.values_mut() {
+            uses.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+        }
+        by
+    }
+
+    /// Whether a build no longer needs what it consumes: mastered, owned or building.
+    fn build_done(&self, it: &Item) -> bool {
+        let st = self.item_status(it);
+        st.status == "mastered" || st.owned.unwrap_or(0) > 0 || st.building
+    }
+
+    /// Copies the builds still to make consume.
+    pub fn copies_to_keep(&self, uses: &[(&Item, i64)]) -> i64 {
+        uses.iter().filter(|(it, _)| !self.build_done(it)).map(|(_, n)| n).sum()
     }
 
     /// Parts still needed: for prime items not mastered, not owned and not in the foundry.
@@ -1796,7 +1846,21 @@ impl View {
                 .as_ref()
                 .and_then(|s| self.market.slug_for(None, Some(s), Some(&format!("{} Set", it.name))));
             let per = points_per_rank(it);
+            let consumers = self.consumers();
+            let uses = consumers.get(it.uid.as_str()).map_or(&[][..], Vec::as_slice);
             return Some(Detail::Item(Box::new(ItemDetail {
+                keep: self.copies_to_keep(uses),
+                used_to_build: uses
+                    .iter()
+                    .map(|(b, count)| CraftUse {
+                        uid: b.uid.clone(),
+                        name: b.name.clone(),
+                        image: gamedata::image_url(b.image.as_deref()),
+                        count: *count,
+                        status: self.item_status(b).status,
+                        done: self.build_done(b),
+                    })
+                    .collect(),
                 key: it.uid.clone(),
                 uid: it.uid.clone(),
                 name: it.name.clone(),
@@ -1987,6 +2051,60 @@ mod tests {
         assert_eq!(mod_detail["kind"], "drop");
         assert_eq!(mod_detail["drops"][0]["chance"], 8.0);
         assert!(view.detail("drop:unknown", &HashSet::new()).map(json).is_none());
+    }
+
+    #[test]
+    fn equipment_shows_the_builds_that_consume_it() {
+        let cat = gamedata::build(&IndexMap::from([(
+            "Secondary".to_string(),
+            json!([
+                {"uniqueName": "/BroncoPrime", "name": "Bronco Prime", "masterable": true},
+                {"uniqueName": "/AkbroncoPrime", "name": "Akbronco Prime", "masterable": true,
+                 "components": [{"uniqueName": "/BroncoPrime", "itemCount": 2}]},
+            ]),
+        )]));
+        let held = |equipment: &[(&str, i64)]| crate::sources::Inventory {
+            equipment: equipment
+                .iter()
+                .map(|(u, n)| (u.to_string(), crate::sources::Equipment { count: *n, xp: 0 }))
+                .collect(),
+            imported: 10.0,
+            ..crate::sources::Inventory::default()
+        };
+        let mut view = View {
+            cat: Arc::new(cat),
+            profile: None,
+            inv: Some(Arc::new(held(&[("/BroncoPrime", 2)]))),
+            manual: Arc::new(Manual::default()),
+            market: crate::market::Market::for_tests(),
+            foundry: HashSet::new(),
+        };
+        let bronco = |v: &View| v.detail("/BroncoPrime", &HashSet::new()).map(json).unwrap();
+        let d = bronco(&view);
+        assert_eq!(
+            d["usedToBuild"],
+            json!([{"uid": "/AkbroncoPrime", "name": "Akbronco Prime", "image": null, "count": 2,
+                    "status": "missing", "done": false}])
+        );
+        assert_eq!(d["keep"], 2);
+        assert_eq!(view.detail("/AkbroncoPrime", &HashSet::new()).map(json).unwrap()["usedToBuild"], json!([]));
+        let row = |v: &View| {
+            json(v.inventory())["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["uid"] == "/BroncoPrime")
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!((row(&view)["mastered"].clone(), row(&view)["keep"].clone()), (json!(false), json!(2)));
+
+        // Akbronco Prime built: the pistols are free to go once mastered.
+        view.inv = Some(Arc::new(held(&[("/BroncoPrime", 2), ("/AkbroncoPrime", 1)])));
+        Arc::make_mut(&mut view.manual).mastered.insert("/BroncoPrime".into(), 1.0);
+        assert_eq!(bronco(&view)["keep"], 0);
+        assert_eq!(bronco(&view)["usedToBuild"][0]["done"], true);
+        assert_eq!((row(&view)["mastered"].clone(), row(&view)["keep"].clone()), (json!(true), json!(0)));
     }
 
     #[test]

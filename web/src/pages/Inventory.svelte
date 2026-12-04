@@ -1,7 +1,7 @@
 <!-- Inventory: everything the last memory scan (or imported file) holds - resources, mods,
      arcanes, relics, parts, fish, decorations, equipment - searchable, with the game's icons. -->
 <script lang="ts" module>
-  const st = $state({ q: "", kind: "", sort: "name" as "name" | "count" | "value", tradable: false, limit: 240 });
+  const st = $state({ q: "", kind: "", sort: "name" as "name" | "count" | "value", tradable: false, spare: false, limit: 240 });
 </script>
 
 <script lang="ts">
@@ -25,6 +25,8 @@
   const group = (kind: string) => (EQUIPMENT.has(kind) ? "Equipment" : kind);
   const SORTS = [["name", "Name"], ["count", "Most held"], ["value", "Value"]] as const;
   const value = (x: InventoryRow) => (x.price || 0) * x.count;
+  // Mastered equipment with a copy no build still to make consumes.
+  const spare = (x: InventoryRow) => x.mastered === true && x.count > x.keep;
 
   let q = $state(st.q);
   let qTimer: ReturnType<typeof setTimeout>;
@@ -35,7 +37,7 @@
 
   const rows = $derived.by(() => {
     const ql = st.q.toLowerCase();
-    const out = (page.data?.items ?? []).filter((x) => (!st.kind || group(x.kind) === st.kind) && (!st.tradable || x.slug) &&
+    const out = (page.data?.items ?? []).filter((x) => (!st.kind || group(x.kind) === st.kind) && (!st.tradable || x.slug) && (!st.spare || spare(x)) &&
       (!ql || x.name.toLowerCase().includes(ql) || x.kind.toLowerCase().includes(ql)));
     out.sort(st.sort === "count" ? (a, b) => b.count - a.count
       : st.sort === "value" ? (a, b) => value(b) - value(a) || (b.ducats || 0) - (a.ducats || 0)
@@ -56,7 +58,8 @@
   <span class="inv-body"><span class="inv-name">{x.name}</span>
     <span class="inv-meta"><span class="inv-kind">{x.kind}</span>
       {#if x.price != null}<span class="plat" title="Lowest sell order, each">{fmt(x.price)}</span>{/if}
-      {#if x.ducats}<span class="duc" title="Ducats each">{fmt(x.ducats)}</span>{/if}</span></span>
+      {#if x.ducats}<span class="duc" title="Ducats each">{fmt(x.ducats)}</span>{/if}
+      {#if x.keep}<span class="inv-keep" title="Builds still to make consume {fmt(x.keep)}">Keep {fmt(x.keep)}</span>{/if}</span></span>
   <span class="inv-count">{x.count > 1 || !EQUIPMENT.has(x.kind) ? fmt(x.count) : ""}</span>
 {/snippet}
 
@@ -83,6 +86,7 @@
           <input type="search" placeholder="Search the inventory" aria-label="Search" bind:value={q} oninput={typed} />
           <Seg options={SORTS} bind:value={st.sort} label="Sort" />
           <label class="check"><input type="checkbox" bind:checked={st.tradable} />Tradable</label>
+          <label class="check" title="Mastered equipment no build still to make needs. Mastery stays with the account; check each copy's upgrades before selling."><input type="checkbox" bind:checked={st.spare} onchange={() => (st.limit = 240)} />Mastered, not needed</label>
           <span class="count">{fmt(rows.length)} shown</span>
         </div>
         <div class="kind-chips">
