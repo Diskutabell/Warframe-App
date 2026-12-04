@@ -14,6 +14,7 @@
   import { fmt, wiki } from "../lib/format";
   import { ICON } from "../lib/game";
   import { loader } from "../lib/loader.svelte";
+  import { toast } from "../lib/toasts.svelte";
   import type { DetailAnswer } from "../types/DetailAnswer";
   import Acquisition from "./Acquisition.svelte";
   import DropRows from "./DropRows.svelte";
@@ -40,6 +41,15 @@
   async function mastered(uid: string, on: boolean) {
     if (await act("manual/mastered", { uid, mastered: on }, "Saved")) await changed();
   }
+  /** A relic's name as the game's relic search takes it. */
+  async function copyName(name: string) {
+    try {
+      await navigator.clipboard.writeText(name);
+      toast(`Copied ${name}`);
+    } catch {
+      toast("Couldn't copy the name", true);
+    }
+  }
   const pct = (v: number | null | undefined) => (v == null ? "?" : `${Math.round(v * 10) / 10}%`);
 </script>
 
@@ -63,7 +73,8 @@
       <div class="row wrap"><StatusPill status={d.status} /><span class="pill">{d.category}</span>
         {#if d.masteryReq}<span class="pill" title="Mastery rank {d.masteryReq} to build or trade it"><GameImg path={ICON.mastery} px={14} />MR {d.masteryReq}</span>{/if}
         {#if d.vaulted}<span class="pill vaulted">Vaulted</span>{/if}{#if d.building}<span class="pill lotus">In the foundry</span>{/if}
-        {#if d.owned}<span class="pill good">Owned</span>{/if}</div></div></div>
+        {#if d.owned}<span class="pill good">Owned</span>{/if}
+        {#if d.keep}<span class="pill amber" title="Builds still to make consume {fmt(d.keep)}: see Used to build">Keep ×{fmt(d.keep)}</span>{/if}</div></div></div>
     <div class="kv">
       <div><span>Rank</span><b>{d.rank} / {d.maxRank}</b></div>
       <div><span>Mastery</span><b>{fmt(d.points)} / {fmt(d.maxPoints)}</b></div>
@@ -109,6 +120,17 @@
         {#each d.resources.filter((r) => r.drops.length) as r}<details class="more"><summary>{r.name} drop sources ({r.drops.length})</summary><div class="list"><DropRows drops={r.drops} /></div></details>{/each}
       </div>
     {/if}
+    {#if d.usedToBuild.length}
+      <div class="dsec"><h2>Used to build</h2>
+        {#if d.keep}<p class="muted">Keep {fmt(d.keep)} {d.keep === 1 ? "copy" : "copies"} for the builds still to make.</p>{/if}
+        <div class="list">
+          {#each d.usedToBuild as b (b.uid)}
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+            <div class="list-row click" onclick={() => openDetails(b.uid)}><Art src={b.image} cls="sm" />
+              <div class="main"><div class="t">{b.name}</div><div class="s">Takes {fmt(b.count)}{b.done ? ", built or mastered" : ""}</div></div><StatusPill status={b.status} /></div>
+          {/each}
+        </div></div>
+    {/if}
 
   {:else if d.kind === "part"}
     <div class="dhead"><Art src={d.image} cls="xl" /><div class="grow"><h2>{d.name}</h2>
@@ -143,7 +165,8 @@
   {:else}
     <div class="dhead"><Art src={d.image} cls="xl" /><div class="grow"><h2>{d.name} Relic</h2>
       <div class="row wrap"><Era era={d.era} />{#if d.vaulted}<span class="pill vaulted">Vaulted</span>{/if}
-        {#if d.open}<span class="pill lotus"><Icon name="fissures" /> Fissure open now</span>{/if}</div></div></div>
+        {#if d.open}<span class="pill lotus"><Icon name="fissures" /> Fissure open now</span>{/if}
+        <button type="button" class="ghost copy-name" title="Copy “{d.name}” to search for it in game" onclick={() => copyName(d.name)}><Icon name="copy" /> Copy name</button></div></div></div>
     <div class="kv">
       <div><span>Owned</span><b>{fmt(d.total)}</b></div>
       <div><span>Value radiant</span><b><Plat n={d.ev.Radiant} /></b></div>

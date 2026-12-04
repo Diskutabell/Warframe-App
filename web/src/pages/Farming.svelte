@@ -8,6 +8,7 @@
 <script lang="ts">
   import Art from "../components/Art.svelte";
   import Page from "../components/Page.svelte";
+  import RelicPlan from "../components/RelicPlan.svelte";
   import { act, api, isLoading } from "../lib/api";
   import { app, changed, openDetails } from "../lib/app.svelte";
   import { TASK_STATE, artUrl } from "../lib/format";
@@ -119,6 +120,7 @@
             </button>
           {/each}
         </div>
+        <RelicPlan />
       {/if}
     </div>
   {/snippet}

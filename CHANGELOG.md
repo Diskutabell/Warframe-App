@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Added
+
+- **Relics to run, on the Farming page.** The parts the board's equipment still misses (after what
+  you hold and what the foundry is crafting), and every relic that drops one: at each refinement
+  you hold, or intact for relics to farm, most likely first. Pick one part to farm, and see the
+  chance for a squad of two to four opening the same relic. Relics a fissure takes right now are
+  marked.
+- **What a piece of equipment builds.** Item details list the builds that consume it (two Bronco
+  Prime for an Akbronco Prime) and how many copies to keep for those not yet built or mastered.
+  The Inventory page marks those copies, and its "Mastered, not needed" filter shows the mastered
+  equipment no build still needs.
+- **Duviri picks on your farming board** are marked on the World page, with a link to the task.
+- **Copy a relic's name** from its details, to paste into the game's relic search.
+
+### Changed
+
+- **The drop tables come from WFCD's repository when drops.warframestat.us does not answer**,
+  before the cached copy stands in.
+
 ### Fixed
 
 - **Building from a checkout with Nix takes only the files git tracks.** Everything else in the

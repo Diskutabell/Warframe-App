@@ -32,6 +32,7 @@ pub fn api(engine: Engine, stop: CancellationToken) -> Router<Engine> {
         .route("/api/find-task", get(find_task))
         .route("/api/tasks", get(|s: State<Engine>| view(s, |e| Ok(crate::tasks::board(&e.accounts.view())))))
         .route("/api/task", get(task))
+        .route("/api/tasks/relics", get(|State(e): State<Engine>| async move { answer(e.relic_runs().await) }))
         .route("/api/item", get(item))
         .route("/api/history", get(|s: State<Engine>| view(s, |e| Ok(e.history()))))
         .route("/api/riven", get(riven_table))

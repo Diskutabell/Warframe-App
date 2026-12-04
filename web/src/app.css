@@ -1071,6 +1071,7 @@ details.more summary:hover { color: var(--text); }
 .inv-name { font-weight: 580; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .inv-meta { display: flex; gap: 10px; align-items: baseline; font-size: var(--t-12); }
 .inv-kind { color: var(--faint); }
+.inv-keep { color: var(--now); font-weight: 600; }
 .inv-count { font: 720 var(--t-18) / 1 var(--font); font-stretch: 87.5%; color: var(--text-2); font-variant-numeric: tabular-nums; }
 
 /* ------------------------------------------------------------------ the drawer */
@@ -1391,3 +1392,22 @@ pre.lines:empty { display: none; }
   .kv { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .setting { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
+
+/* ------------------------------------------------------------------ relics to run */
+.relic-plan { margin-top: 24px; }
+.relic-plan .card-head { flex-wrap: wrap; align-items: center; row-gap: 10px; }
+.relic-plan select { max-width: 280px; }
+.plan-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 4px 0 6px; font-size: var(--t-13); }
+.plan-tags { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.plan-chance { min-width: 72px; text-align: right; font: 700 var(--t-16) / 1 var(--font); font-variant-numeric: tabular-nums; color: var(--text); }
+.plan-chance.unknown { font-weight: 500; font-size: var(--t-13); color: var(--muted); }
+.plan-more { margin-top: 10px; }
+.plan-empty { padding: 12px 0 4px; }
+.relic-plan .main .t, .relic-plan .main .s { display: block; }
+.relic-plan .pill .lbl { margin-left: 4px; }
+@media (max-width: 720px) {
+  .plan-tags .era, .plan-tags .pill.vaulted, .relic-plan .pill .lbl { display: none; }
+  .plan-chance { min-width: 56px; }
+}
+.dhead .copy-name { height: 24px; padding: 0 8px; font-size: var(--t-12); color: var(--muted); }
+.dhead .copy-name:hover { color: var(--text); }

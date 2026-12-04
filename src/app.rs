@@ -580,6 +580,13 @@ impl App {
         .await?
     }
 
+    /// The relics worth running for the farming board's missing parts.
+    pub async fn relic_runs(self: &Arc<Self>) -> Result<tasks::RelicRuns> {
+        let open = self.world.open_eras().await;
+        let me = Arc::clone(self);
+        blocking(move || tasks::relic_runs(&me.accounts.view(), &open)).await
+    }
+
     pub fn history(&self) -> History {
         let key = self.accounts.active_key();
         let (screens, best_value) = self.db.reward_totals(self.started, key.as_deref()).unwrap_or_default();
