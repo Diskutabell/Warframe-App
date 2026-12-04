@@ -93,7 +93,8 @@
       <div class="picks compact">
         {#each g.picks as x}
           <div class="pick" class:unowned={!x.owned}><Art src={x.image} /><span>{x.name}</span>
-            {#if !x.owned}<em class="warn-text">not owned</em>{:else if x.mastered}<em class="good">mastered</em>{/if}</div>
+            {#if !x.owned}<em class="warn-text">not owned</em>{:else if x.mastered}<em class="good">mastered</em>{/if}
+            {#if x.onBoard && !duviri.stale}<a class="pill lotus" href="#farming?item={encodeURIComponent('task:' + x.uid)}" title="On your farming board">Farming</a>{/if}</div>
         {/each}
       </div>
     {/each}
