@@ -55,6 +55,9 @@ pub struct DuviriChoice {
     pub owned: bool,
     pub mastered: bool,
     pub image: Option<String>,
+    /// On the farming board.
+    #[serde(rename = "onBoard")]
+    pub on_board: bool,
 }
 
 pub fn duviri_picks(view: &View, offers: &DuviriOffers, spiral_began: Option<f64>) -> DuviriPicks {
@@ -66,6 +69,7 @@ pub fn duviri_picks(view: &View, offers: &DuviriOffers, spiral_began: Option<f64
             owned: p.owned,
             mastered: item.is_some_and(|it| view.item_status(it).status == "mastered"),
             image: item.and_then(|it| gamedata::image_url(it.image.as_deref())),
+            on_board: view.manual.tasks.iter().any(|t| t.uid == p.uid),
         }
     };
     let mut groups: Vec<DuviriGroup> = SLOTS
@@ -803,11 +807,15 @@ mod tests {
             ),
             ("Primary".to_string(), json!([{"uniqueName": "/W/GrnBurstRifle", "name": "Hind", "masterable": true}])),
         ]));
+        let manual = crate::accounts::Manual {
+            tasks: vec![crate::accounts::Task { uid: "/W/GrnBurstRifle".into(), ..Default::default() }],
+            ..Default::default()
+        };
         let view = View {
             cat: Arc::new(cat),
             profile: None,
             inv: None,
-            manual: Arc::new(crate::accounts::Manual::default()),
+            manual: Arc::new(manual),
             market: crate::market::Market::for_tests(),
             foundry: HashSet::new(),
         };
@@ -827,6 +835,10 @@ mod tests {
         assert_eq!((oberon["name"].as_str(), oberon["owned"].as_bool()), (Some("Oberon"), Some(false)));
         assert!(oberon["image"].as_str().is_some_and(|u| u.ends_with("oberon.png")));
         assert_eq!(d["groups"][1]["picks"][0]["name"], "Hind");
+        assert_eq!(
+            (oberon["onBoard"].as_bool(), d["groups"][1]["picks"][0]["onBoard"].as_bool()),
+            (Some(false), Some(true))
+        );
         assert!(
             d["groups"][1]["picks"][1]["name"].as_str().is_some_and(|n| !n.is_empty()),
             "an unknown uid still gets a name"
