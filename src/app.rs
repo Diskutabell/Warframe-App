@@ -476,15 +476,15 @@ impl App {
         let me = Arc::clone(self);
         blocking(move || {
             let picks = me.accounts.view().relic_picks();
-            let best_overall = picks
-                .values()
+            // Omnia fissures take a relic of any era but Requiem.
+            let omnia = || picks.iter().filter(|(era, _)| world::OMNIA_ERAS.contains(&era.as_str())).map(|(_, p)| p);
+            let best_overall = omnia()
                 .filter_map(|p| p.best.as_ref())
                 .max_by(|a, b| (a.needs, a.ev).partial_cmp(&(b.needs, b.ev)).unwrap_or(std::cmp::Ordering::Equal))
                 .cloned();
-            // Omnia fissures take any relic.
             let all = RelicPick {
-                owned: picks.values().map(|p| p.owned).sum(),
-                kinds: picks.values().map(|p| p.kinds).sum(),
+                owned: omnia().map(|p| p.owned).sum(),
+                kinds: omnia().map(|p| p.kinds).sum(),
                 best: best_overall,
             };
             let fissures = world::fissures(raw.as_deref())

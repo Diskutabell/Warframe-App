@@ -20,7 +20,8 @@
   import type { Slot } from "../types/Slot";
   import type { WorldView } from "../types/WorldView";
 
-  const page = loader<WorldView>("world", ["catalog", "world"]);
+  // The board too: the Duviri picks on it are marked.
+  const page = loader<WorldView>("world", ["catalog", "world", "tasks"]);
   every(() => page.refresh(), 60000);
 
   /** When an hour of the schedule starts, in local time: "14:00", or "Tue 14:00" on another day. */

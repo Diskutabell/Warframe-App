@@ -6,6 +6,7 @@ export type InventoryRow = { uid: string, name: string, kind: string, count: num
  */
 mastered: boolean | null, 
 /**
- * Copies that builds still to make consume (two Bronco Prime for an Akbronco Prime).
+ * Copies that builds still to make consume, down their chains (two Bronco Prime for an
+ * Akbronco Prime).
  */
 keep: number, };

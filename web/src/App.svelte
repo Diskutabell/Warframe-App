@@ -1,5 +1,6 @@
 <!-- The app: the sidebar, the page shown, the details drawer, the palette, toasts and popups. -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import Palette from "./components/Palette.svelte";
   import Rail from "./components/Rail.svelte";
   import Skeleton from "./components/Skeleton.svelte";
@@ -20,10 +21,12 @@
     view.scrollTop = 0;
     view.focus({ preventScroll: true });
   });
-  // `#page?item=key` opens those details.
+  // `#page?item=key` opens those details, on top of any the drawer shows (a link such as the World
+  // page's to a farming task). Only a new address counts: the drawer's own Back must not bring
+  // the key back.
   $effect(() => {
     const item = route.params.get("item");
-    if (item && !ui.drawer.length) openDetails(item);
+    if (item && untrack(() => ui.drawer.at(-1) !== item)) openDetails(item);
   });
 
   // Not passive: a wheel click that glides must not also scroll natively.

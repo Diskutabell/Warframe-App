@@ -27,6 +27,10 @@ pub struct View {
     pub foundry: HashSet<String>,
 }
 
+/// For each item other builds consume, those builds and how many copies one of them takes
+/// (`View::consumers`).
+pub type Consumers<'a> = HashMap<&'a str, Vec<(&'a Item, i64)>>;
+
 #[derive(Clone, Serialize, TS)]
 #[ts(export)]
 pub struct PartView {
@@ -121,7 +125,8 @@ pub struct InventoryRow {
     pub slug: Option<String>,
     /// Equipment only: mastered (null for everything else).
     pub mastered: Option<bool>,
-    /// Copies that builds still to make consume (two Bronco Prime for an Akbronco Prime).
+    /// Copies that builds still to make consume, down their chains (two Bronco Prime for an
+    /// Akbronco Prime).
     pub keep: i64,
 }
 
@@ -510,7 +515,7 @@ pub struct ItemDetail {
     pub requires: Vec<Required>,
     /// The builds that consume this item, by name.
     pub used_to_build: Vec<CraftUse>,
-    /// Copies the builds still to make consume.
+    /// Copies the builds still to make consume, down their chains.
     pub keep: i64,
     pub resources: Vec<Ingredient>,
     pub disposition: Option<f64>,
@@ -571,8 +576,9 @@ pub struct CraftUse {
     /// Copies one build consumes.
     pub count: i64,
     pub status: &'static str,
-    /// Mastered, owned or building: it needs no copy any more.
-    pub done: bool,
+    /// How many more times it has to be built (`View::builds_to_make`): 0 once it is mastered,
+    /// owned or building and nothing still to make consumes it.
+    pub builds: i64,
 }
 
 /// A relic a part drops from, as the details panel lists it.
@@ -935,7 +941,7 @@ impl View {
                 ducats: self.market.ducats(slug.as_deref()),
                 slug,
                 mastered: self.cat.items.get(uid).map(|it| self.item_status(it).status == "mastered"),
-                keep: self.copies_to_keep(consumers.get(uid).map_or(&[][..], Vec::as_slice)),
+                keep: self.copies_to_keep(uid, &consumers),
             });
         };
         for (uid, e) in &inv.equipment {
@@ -1049,8 +1055,8 @@ impl View {
     }
 
     /// For each item another build consumes, those builds and how many copies each takes.
-    pub fn consumers(&self) -> HashMap<&str, Vec<(&Item, i64)>> {
-        let mut by: HashMap<&str, Vec<(&Item, i64)>> = HashMap::new();
+    pub fn consumers(&self) -> Consumers<'_> {
+        let mut by: Consumers<'_> = HashMap::new();
         for it in self.cat.items.values() {
             for c in it.components.iter().filter(|c| c.kind == ComponentKind::Item && c.uid != it.uid) {
                 by.entry(c.uid.as_str()).or_default().push((it, c.count));
@@ -1062,15 +1068,28 @@ impl View {
         by
     }
 
-    /// Whether a build no longer needs what it consumes: mastered, owned or building.
-    fn build_done(&self, it: &Item) -> bool {
+    /// How many more times `it` has to be built: once while it is not mastered, owned or in the
+    /// foundry, and as often as the builds still to make consume more copies of it than are held
+    /// or on the way - an Akbolto takes two Bolto, mastered or not. The game's chains are three
+    /// builds long at most (Lato, Bolto, Akbolto, Akjagara); `depth` stops a cycle in bad data.
+    pub fn builds_to_make(&self, it: &Item, consumers: &Consumers<'_>, depth: usize) -> i64 {
         let st = self.item_status(it);
-        st.status == "mastered" || st.owned.unwrap_or(0) > 0 || st.building
+        let have = st.owned.unwrap_or(0) + i64::from(st.building);
+        let itself = i64::from(st.status != "mastered" && have == 0);
+        let consumed = if depth < 8 { self.consumed_copies(&it.uid, consumers, depth + 1) } else { 0 };
+        itself.max(consumed - have)
     }
 
-    /// Copies the builds still to make consume.
-    pub fn copies_to_keep(&self, uses: &[(&Item, i64)]) -> i64 {
-        uses.iter().filter(|(it, _)| !self.build_done(it)).map(|(_, n)| n).sum()
+    /// Copies of `uid` the builds still to make consume, down their chains: a mastered Bolto
+    /// takes no Lato itself, but the Bolto an Akbolto still needs each do.
+    pub fn copies_to_keep(&self, uid: &str, consumers: &Consumers<'_>) -> i64 {
+        self.consumed_copies(uid, consumers, 0)
+    }
+
+    fn consumed_copies(&self, uid: &str, consumers: &Consumers<'_>, depth: usize) -> i64 {
+        consumers
+            .get(uid)
+            .map_or(0, |uses| uses.iter().map(|(b, n)| n * self.builds_to_make(b, consumers, depth)).sum())
     }
 
     /// Parts still needed: for prime items not mastered, not owned and not in the foundry.
@@ -1765,10 +1784,10 @@ impl View {
         hits.into_iter().take(24).map(|(_, _, v)| v).collect()
     }
 
-    /// Everything about one item, part or relic. `open_eras` are the relic eras with a fissure
-    /// open right now ("Omnia" opens them all). A relic counts as open when one of its era's
-    /// fissures is up and you can get it: it still drops, or you hold one (vaulted relics crack
-    /// like any other).
+    /// Everything about one item, part or relic. `open_eras` are the tiers of the fissures open
+    /// right now (`world::fissure_takes`: "Omnia" takes every era but Requiem). A relic counts as
+    /// open when a fissure that takes it is up and you can get it: it still drops, or you hold
+    /// one (vaulted relics crack like any other).
     pub fn detail(&self, key: &str, open_eras: &HashSet<String>) -> Option<Detail> {
         if let Some(uid) = key.strip_prefix("lookup:") {
             let item = self.cat.lookup.get(uid)?;
@@ -1791,7 +1810,7 @@ impl View {
                 drop_coverage: self.drop_coverage(),
             }));
         }
-        let open = |era: &str| open_eras.contains(era) || open_eras.contains("Omnia");
+        let open = |era: &str| crate::world::fissure_takes(open_eras, era);
         let needed = self.needed_parts();
         // Open fissures first, then relics that still drop, then the ones you hold.
         let relic_refs = |relics: &[gamedata::PartRelic]| -> Vec<RelicRef> {
@@ -1849,7 +1868,7 @@ impl View {
             let consumers = self.consumers();
             let uses = consumers.get(it.uid.as_str()).map_or(&[][..], Vec::as_slice);
             return Some(Detail::Item(Box::new(ItemDetail {
-                keep: self.copies_to_keep(uses),
+                keep: self.copies_to_keep(&it.uid, &consumers),
                 used_to_build: uses
                     .iter()
                     .map(|(b, count)| CraftUse {
@@ -1858,7 +1877,7 @@ impl View {
                         image: gamedata::image_url(b.image.as_deref()),
                         count: *count,
                         status: self.item_status(b).status,
-                        done: self.build_done(b),
+                        builds: self.builds_to_make(b, &consumers, 0),
                     })
                     .collect(),
                 key: it.uid.clone(),
@@ -2084,7 +2103,7 @@ mod tests {
         assert_eq!(
             d["usedToBuild"],
             json!([{"uid": "/AkbroncoPrime", "name": "Akbronco Prime", "image": null, "count": 2,
-                    "status": "missing", "done": false}])
+                    "status": "missing", "builds": 1}])
         );
         assert_eq!(d["keep"], 2);
         assert_eq!(view.detail("/AkbroncoPrime", &HashSet::new()).map(json).unwrap()["usedToBuild"], json!([]));
@@ -2103,8 +2122,62 @@ mod tests {
         view.inv = Some(Arc::new(held(&[("/BroncoPrime", 2), ("/AkbroncoPrime", 1)])));
         Arc::make_mut(&mut view.manual).mastered.insert("/BroncoPrime".into(), 1.0);
         assert_eq!(bronco(&view)["keep"], 0);
-        assert_eq!(bronco(&view)["usedToBuild"][0]["done"], true);
+        assert_eq!(bronco(&view)["usedToBuild"][0]["builds"], 0);
         assert_eq!((row(&view)["mastered"].clone(), row(&view)["keep"].clone()), (json!(true), json!(0)));
+    }
+
+    #[test]
+    fn copies_to_keep_follow_a_chain_of_builds() {
+        // Bolto takes a Lato; Akbolto two Bolto, Hystrix one.
+        let cat = gamedata::build(&IndexMap::from([
+            (
+                "Secondary".to_string(),
+                json!([
+                    {"uniqueName": "/Lato", "name": "Lato", "masterable": true},
+                    {"uniqueName": "/Bolto", "name": "Bolto", "masterable": true,
+                     "components": [{"uniqueName": "/Lato", "itemCount": 1}]},
+                    {"uniqueName": "/Akbolto", "name": "Akbolto", "masterable": true,
+                     "components": [{"uniqueName": "/Bolto", "itemCount": 2}]},
+                ]),
+            ),
+            (
+                "Primary".to_string(),
+                json!([{"uniqueName": "/Hystrix", "name": "Hystrix", "masterable": true,
+                        "components": [{"uniqueName": "/Bolto", "itemCount": 1}]}]),
+            ),
+        ]));
+        let cat = Arc::new(cat);
+        // Lato's copies to keep, and how many Bolto are still to build.
+        let keep = |held: &[(&str, i64)], mastered: &[&str]| {
+            let v = View {
+                cat: Arc::clone(&cat),
+                profile: None,
+                inv: Some(Arc::new(crate::sources::Inventory {
+                    equipment: held
+                        .iter()
+                        .map(|(u, n)| (u.to_string(), crate::sources::Equipment { count: *n, xp: 0 }))
+                        .collect(),
+                    imported: 10.0,
+                    ..crate::sources::Inventory::default()
+                })),
+                manual: Arc::new(Manual {
+                    mastered: mastered.iter().map(|u| (u.to_string(), 1.0)).collect(),
+                    ..Manual::default()
+                }),
+                market: crate::market::Market::for_tests(),
+                foundry: HashSet::new(),
+            };
+            let lato = json(v.detail("/Lato", &HashSet::new()).unwrap());
+            (lato["keep"].as_i64().unwrap(), lato["usedToBuild"][0]["builds"].as_i64().unwrap())
+        };
+        // Nothing built: Bolto once for itself, and three for Akbolto and Hystrix - three Lato.
+        assert_eq!(keep(&[("/Lato", 1)], &[]), (3, 3));
+        // Bolto mastered and sold: no Lato for it, but still three for the Bolto to come.
+        assert_eq!(keep(&[("/Lato", 1)], &["/Bolto"]), (3, 3));
+        // One Bolto held: two more to build.
+        assert_eq!(keep(&[("/Lato", 1), ("/Bolto", 1)], &["/Bolto"]), (2, 2));
+        // Akbolto and Hystrix mastered: the Lato is free to go.
+        assert_eq!(keep(&[("/Lato", 1)], &["/Bolto", "/Akbolto", "/Hystrix"]), (0, 0));
     }
 
     #[test]

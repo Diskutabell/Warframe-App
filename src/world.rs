@@ -2,6 +2,8 @@
 //! open-world cycles, Baro Ki'Teer, sortie, archon hunt, Steel Path, Nightwave, Darvo, the
 //! Circuit and Archimedea; with what Duviri offers the account, from its log (`eelog.rs`).
 
+use std::collections::HashSet;
+
 use serde::Serialize;
 use serde_json::{Number, Value};
 use ts_rs::TS;
@@ -153,6 +155,17 @@ pub fn fissures(raw: Option<&Value>) -> Vec<Fissure> {
         key(a).cmp(&key(b))
     });
     data
+}
+
+/// The relic eras an Omnia fissure takes: every one but Requiem, whose relics only open in
+/// Requiem fissures (wiki.warframe.com/w/Void_Fissure: "to open Lith, Meso, Neo and Axi Relics
+/// (but not Requiem)").
+pub const OMNIA_ERAS: [&str; 4] = ["Lith", "Meso", "Neo", "Axi"];
+
+/// Whether a fissure open now takes a relic of `era`, given the tiers of the open fissures
+/// (`WorldService::open_eras`): one of its own tier, or an Omnia fissure.
+pub fn fissure_takes(open_tiers: &HashSet<String>, era: &str) -> bool {
+    open_tiers.contains(era) || (OMNIA_ERAS.contains(&era) && open_tiers.contains("Omnia"))
 }
 
 /// The key a fissure is watched by: tier, mission and kind ("normal", "steel" or "storm").
@@ -876,6 +889,17 @@ mod tests {
         assert_eq!(archimedea(&placeholder)["modifiers"][0], json!({"name": "Infected Wounds", "description": null}));
         assert_eq!(archimedea(&json!({"typeKey": "C T_ H E X"}))["name"], "Temporal Archimedea");
         assert_eq!(archimedea(&json!({}))["missions"], json!([]));
+    }
+
+    #[test]
+    fn omnia_fissures_take_every_era_but_requiem() {
+        let open = |tiers: &[&str]| tiers.iter().map(|t| t.to_string()).collect::<HashSet<String>>();
+        assert!(fissure_takes(&open(&["Omnia"]), "Axi"));
+        assert!(fissure_takes(&open(&["Omnia"]), "Lith"));
+        assert!(!fissure_takes(&open(&["Omnia"]), "Requiem"));
+        assert!(fissure_takes(&open(&["Requiem"]), "Requiem"));
+        assert!(!fissure_takes(&open(&["Neo", "Meso"]), "Axi"));
+        assert!(!fissure_takes(&open(&[]), "Lith"));
     }
 
     #[test]

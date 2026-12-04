@@ -7,10 +7,12 @@ import type { RunPart } from "./RunPart";
  */
 export type RelicRuns = { parts: Array<RunPart>, 
 /**
- * Most likely first.
+ * Most likely first, except that a vaulted relic not held comes after every other: it
+ * drops from no mission any more.
  */
 runs: Array<RelicRun>, 
 /**
- * Without an inventory, only counts set by hand are known: every part looks missing.
+ * Without an inventory only counts set by hand are known: what was counted by hand is
+ * held, everything else is not.
  */
 inventoryKnown: boolean, };

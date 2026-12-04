@@ -127,7 +127,7 @@
           {#each d.usedToBuild as b (b.uid)}
             <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
             <div class="list-row click" onclick={() => openDetails(b.uid)}><Art src={b.image} cls="sm" />
-              <div class="main"><div class="t">{b.name}</div><div class="s">Takes {fmt(b.count)}{b.done ? ", built or mastered" : ""}</div></div><StatusPill status={b.status} /></div>
+              <div class="main"><div class="t">{b.name}</div><div class="s">Takes {fmt(b.count)}{b.builds === 0 ? ", nothing left to build" : b.builds > 1 ? `, ${fmt(b.builds)} still to build` : ""}</div></div><StatusPill status={b.status} /></div>
           {/each}
         </div></div>
     {/if}

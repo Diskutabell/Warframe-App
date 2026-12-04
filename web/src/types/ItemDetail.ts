@@ -12,6 +12,6 @@ export type ItemDetail = { key: string, uid: string, name: string, category: str
  */
 usedToBuild: Array<CraftUse>, 
 /**
- * Copies the builds still to make consume.
+ * Copies the builds still to make consume, down their chains.
  */
 keep: number, resources: Array<Ingredient>, disposition: number | null, dots: number | null, xp: number, rank: number, status: string, manual: boolean, owned: number | null, building: boolean, };

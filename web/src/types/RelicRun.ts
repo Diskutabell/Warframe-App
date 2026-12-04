@@ -10,11 +10,12 @@ export type RelicRun = { relic: string, era: string, refinement: string,
  */
 owned: number, vaulted: boolean, 
 /**
- * A fissure that takes it is open now.
+ * A copy is held and a fissure that takes it is open now: it can be cracked right away.
  */
 open: boolean, 
 /**
- * Percent per opening, for one player; null when a chance is unknown. With n players
- * opening the same relic, one of them is offered a part with 1 - (1 - p)^n.
+ * Percent per opening, for one player; null when a chance is unknown. When n players open
+ * the same relic, each relic rolls on its own and everyone may pick any of the rewards, so
+ * a part is among them with 100 * (1 - (1 - chance / 100)^n).
  */
 chance: number | null, parts: Array<RunDrop>, image: string | null, };

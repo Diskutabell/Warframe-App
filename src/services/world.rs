@@ -155,8 +155,8 @@ impl WorldService {
         }
     }
 
-    /// The relic eras with a fissure open right now ("Omnia" opens them all); storms are
-    /// Railjack's.
+    /// The tiers of the fissures open right now: relic eras, and "Omnia" for the fissures that
+    /// take any era but Requiem (`world::fissure_takes`). Storms are Railjack's.
     pub async fn open_eras(self: &Arc<Self>) -> std::collections::HashSet<String> {
         let (raw, _) = self.get().await;
         world::fissures(raw.as_deref()).iter().filter(|f| !f.storm).filter_map(|f| f.tier.clone()).collect()

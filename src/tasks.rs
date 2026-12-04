@@ -572,10 +572,11 @@ pub struct RelicRun {
     /// Copies of the relic at this refinement held (0: a relic to farm first).
     pub owned: i64,
     pub vaulted: bool,
-    /// A fissure that takes it is open now.
+    /// A copy is held and a fissure that takes it is open now: it can be cracked right away.
     pub open: bool,
-    /// Percent per opening, for one player; null when a chance is unknown. With n players
-    /// opening the same relic, one of them is offered a part with 1 - (1 - p)^n.
+    /// Percent per opening, for one player; null when a chance is unknown. When n players open
+    /// the same relic, each relic rolls on its own and everyone may pick any of the rewards, so
+    /// a part is among them with 100 * (1 - (1 - chance / 100)^n).
     pub chance: Option<f64>,
     pub parts: Vec<RunDrop>,
     pub image: Option<String>,
@@ -587,13 +588,13 @@ pub struct RelicRun {
 #[serde(rename_all = "camelCase")]
 pub struct RelicRuns {
     pub parts: Vec<RunPart>,
-    /// Most likely first.
+    /// Most likely first, except that a vaulted relic not held comes after every other: it
+    /// drops from no mission any more.
     pub runs: Vec<RelicRun>,
-    /// Without an inventory, only counts set by hand are known: every part looks missing.
+    /// Without an inventory only counts set by hand are known: what was counted by hand is
+    /// held, everything else is not.
     pub inventory_known: bool,
 }
-
-const REFINEMENTS: [&str; 4] = ["Intact", "Exceptional", "Flawless", "Radiant"];
 
 /// Chances of different rewards of one relic add up; the published ones are rounded, so a total
 /// may come out a hair over 100. Unknown when any of them is.
@@ -608,7 +609,7 @@ fn combined(chances: impl IntoIterator<Item = Option<f64>>) -> Option<f64> {
 /// Relics worth running for the board. The parts its equipment (not owned, not building) still
 /// misses are counted once across the board, after what is held and what the foundry is
 /// crafting; then every relic that drops one is listed at each refinement held, or intact when
-/// none is held. `open_eras` are the relic eras with a fissure open now.
+/// none is held. `open_eras` are the tiers of the fissures open now (`world::fissure_takes`).
 pub fn relic_runs(view: &View, open_eras: &HashSet<String>) -> RelicRuns {
     // A relic reward may name a part's blueprint where the equipment names its crafted half.
     let canon = |uid: &str| view.twins(uid)[0].to_string();
@@ -648,7 +649,6 @@ pub fn relic_runs(view: &View, open_eras: &HashSet<String>) -> RelicRuns {
     parts.sort_by(|a, b| a.name.cmp(&b.name));
 
     let missing: HashMap<&str, &str> = parts.iter().map(|p| (p.uid.as_str(), p.name.as_str())).collect();
-    let open = |era: &str| open_eras.contains(era) || open_eras.contains("Omnia");
     let mut runs = Vec::new();
     for (relic, rel) in &view.cat.relics {
         let targets: Vec<(String, &gamedata::RelicReward)> =
@@ -681,17 +681,20 @@ pub fn relic_runs(view: &View, open_eras: &HashSet<String>) -> RelicRuns {
                 refinement,
                 owned,
                 vaulted: rel.vaulted,
-                open: open(&rel.era) && (!rel.vaulted || owned > 0),
+                // Only a relic held can be cracked; a vaulted one cracks like any other.
+                open: owned > 0 && crate::world::fissure_takes(open_eras, &rel.era),
                 parts,
                 image: gamedata::image_url(rel.image.as_deref()),
             });
         }
     }
-    let order = |r: &str| REFINEMENTS.iter().position(|x| *x == r).unwrap_or(REFINEMENTS.len());
+    let order = |r: &str| gamedata::REFINEMENTS.iter().position(|x| *x == r).unwrap_or(gamedata::REFINEMENTS.len());
+    // A vaulted relic nobody holds drops from no mission any more: every relic that does first.
+    let unfarmable = |r: &RelicRun| r.vaulted && r.owned == 0;
     runs.sort_by(|a, b| {
-        b.chance
-            .unwrap_or(-1.0)
-            .total_cmp(&a.chance.unwrap_or(-1.0))
+        unfarmable(a)
+            .cmp(&unfarmable(b))
+            .then_with(|| b.chance.unwrap_or(-1.0).total_cmp(&a.chance.unwrap_or(-1.0)))
             .then_with(|| a.relic.cmp(&b.relic))
             .then_with(|| order(&a.refinement).cmp(&order(&b.refinement)))
     });
@@ -1345,8 +1348,10 @@ mod tests {
             .collect();
         assert_eq!(parts, [("Ash Prime Blueprint", 1), ("Ash Prime Chassis Blueprint", 1)]);
         assert_eq!(r["parts"][0]["goals"], json!(["Ash Prime"]));
-        // Lith is open, but a vaulted relic nobody holds cannot be cracked.
-        assert_eq!(lines, ["Lith B2 Intact 25.33 0 false", "Axi A1 Intact 13.0 0 false"]);
+        // The vaulted Lith B2 drops the chassis likelier, but only a relic that still drops can
+        // be farmed: it comes last. Neither can be cracked now: none is held.
+        assert_eq!(lines, ["Axi A1 Intact 13.0 0 false", "Lith B2 Intact 25.33 0 false"]);
+        assert_eq!(runs(&v, &["Axi", "Omnia"]).1, lines, "a fissure is open, but no relic is held");
 
         // The chassis held and two radiant Axi A1: only the blueprint is missing, at the
         // refinement held.
@@ -1356,6 +1361,12 @@ mod tests {
         assert_eq!(r["parts"].as_array().unwrap().len(), 1);
         assert_eq!(lines, ["Axi A1 Radiant 20.0 2 true"]);
         assert_eq!(r["runs"][0]["parts"], json!([{"uid": BP, "name": "Ash Prime Blueprint", "chance": 20.0}]));
+        assert_eq!(runs(&v, &["Omnia"]).1, ["Axi A1 Radiant 20.0 2 true"], "Omnia takes Axi");
+        assert_eq!(runs(&v, &["Requiem", "Lith"]).1, ["Axi A1 Radiant 20.0 2 false"]);
+
+        // A vaulted relic held is cracked like any other, and before the relics to farm.
+        let v = view_of(relic_catalog(), Some(inventory(&[("/R/B2I", 1)])), &[ASH]);
+        assert_eq!(runs(&v, &["Lith"]).1, ["Lith B2 Intact 25.33 1 true", "Axi A1 Intact 13.0 0 false"]);
 
         // The chassis crafting in the foundry counts as held; Ash Prime owned needs nothing.
         let mut inv = inventory(&[]);

@@ -9,6 +9,7 @@ export type CraftUse = { uid: string, name: string, image: string | null,
  */
 count: number, status: string, 
 /**
- * Mastered, owned or building: it needs no copy any more.
+ * How many more times it has to be built (`View::builds_to_make`): 0 once it is mastered,
+ * owned or building and nothing still to make consumes it.
  */
-done: boolean, };
+builds: number, };

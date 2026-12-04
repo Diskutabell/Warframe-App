@@ -86,7 +86,7 @@
           <input type="search" placeholder="Search the inventory" aria-label="Search" bind:value={q} oninput={typed} />
           <Seg options={SORTS} bind:value={st.sort} label="Sort" />
           <label class="check"><input type="checkbox" bind:checked={st.tradable} />Tradable</label>
-          <label class="check" title="Mastered equipment no build still to make needs. Mastery stays with the account; check each copy's upgrades before selling."><input type="checkbox" bind:checked={st.spare} onchange={() => (st.limit = 240)} />Mastered, not needed</label>
+          <label class="check" title="Mastered equipment you hold more copies of than the builds still to make need. Mastery stays with the account; check each copy's upgrades before selling."><input type="checkbox" bind:checked={st.spare} onchange={() => (st.limit = 240)} />Mastered, not needed</label>
           <span class="count">{fmt(rows.length)} shown</span>
         </div>
         <div class="kind-chips">

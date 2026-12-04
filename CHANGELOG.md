@@ -6,13 +6,14 @@
 
 - **Relics to run, on the Farming page.** The parts the board's equipment still misses (after what
   you hold and what the foundry is crafting), and every relic that drops one: at each refinement
-  you hold, or intact for relics to farm, most likely first. Pick one part to farm, and see the
-  chance for a squad of two to four opening the same relic. Relics a fissure takes right now are
-  marked.
+  you hold, or intact for relics to farm, most likely first, vaulted relics you do not hold last.
+  Pick one part to farm, and see the chance for a squad of two to four opening the same relic.
+  Relics you hold that a fissure takes right now are marked.
 - **What a piece of equipment builds.** Item details list the builds that consume it (two Bronco
-  Prime for an Akbronco Prime) and how many copies to keep for those not yet built or mastered.
-  The Inventory page marks those copies, and its "Mastered, not needed" filter shows the mastered
-  equipment no build still needs.
+  Prime for an Akbronco Prime) and how many copies to keep for the builds still to make, down the
+  chain: a mastered Bolto takes no Lato, but each Bolto an Akbolto still needs does. The Inventory
+  page marks those copies, and its "Mastered, not needed" filter shows the mastered equipment you
+  hold more copies of than the builds still to make need.
 - **Duviri picks on your farming board** are marked on the World page, with a link to the task.
 - **Copy a relic's name** from its details, to paste into the game's relic search.
 
@@ -23,6 +24,9 @@
 
 ### Fixed
 
+- **Omnia fissures no longer count as taking Requiem relics.** They take Lith, Meso, Neo and Axi
+  relics only. Relic details said "Fissure open now" for a Requiem relic while an Omnia fissure
+  was up, and the Fissures page counted and picked Requiem relics for Omnia fissures.
 - **Building from a checkout with Nix takes only the files git tracks.** Everything else in the
   folder, such as build output for other targets, used to be copied into the Nix store with the
   source.

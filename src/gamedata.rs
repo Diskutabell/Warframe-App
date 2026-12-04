@@ -561,15 +561,29 @@ async fn download(name: &str, force: bool) -> Result<Value> {
     download_to_owned(format!("{BASE_URL}{name}.json"), cache_path(name), force).await
 }
 
-/// Fetches a JSON file into the cache. A copy younger than `MAX_AGE` is used as it is, an older
-/// one is revalidated with its ETag, and when the source cannot be reached the old copy will do.
-/// One of WFCD's drop tables, from the site or else its mirror.
+/// One of WFCD's drop tables, as `download_to_owned` fetches a file: from the site, from its
+/// mirror when the site does not answer or sends no drop table, and from the cache when neither
+/// has one.
 async fn download_drops(table: &str, cache: &Path, force: bool) -> Result<Value> {
     let (site, mirror) = (format!("{DROP_URL}{table}.json"), format!("{DROP_MIRROR_URL}{table}.json"));
     let path = cache.join(format!("drops_{table}.json"));
-    fetch_cached_from(&[&site, &mirror], &path, force, &Network, json_reader()).await.map(|(v, _)| v)
+    fetch_cached_from(&[&site, &mirror], &path, force, &Network, drop_table_reader(table)).await.map(|(v, _)| v)
 }
 
+/// A drop table file holds its table under its own name (`{"relics": [...]}`, as `prepare`
+/// expects): anything else, such as an error served as JSON, must neither replace the cached
+/// copy nor keep the mirror from being asked.
+fn drop_table_reader(table: &str) -> Reader<Value> {
+    let table = table.to_string();
+    Arc::new(move |bytes: &[u8]| {
+        let data: Value = serde_json::from_slice(bytes).context("invalid JSON")?;
+        let found = data.get(&table).is_some_and(|t| t.is_array() || t.is_object());
+        found.then_some(data).with_context(|| format!("no {table} table in it"))
+    })
+}
+
+/// Fetches a JSON file into the cache. A copy younger than `MAX_AGE` is used as it is, an older
+/// one is revalidated with its ETag, and when the source cannot be reached the old copy will do.
 async fn download_to_owned(url: String, path: PathBuf, force: bool) -> Result<Value> {
     fetch_cached(&url, &path, force, &Network, json_reader()).await.map(|(v, _)| v)
 }
@@ -834,8 +848,9 @@ pub(crate) async fn fetch_cached<T: Send + 'static>(
 }
 
 /// `fetch_cached` from the first of `urls` that answers (2xx, or 304 to the cached copy's ETag);
-/// a failed request or an error status moves on to the next. The cached copy stands in only when
-/// the last one fails too. The URLs must serve the same file: they share the cache and its ETag.
+/// a failed request, an error status or a body `read` refuses (an error page sent as 200) moves
+/// on to the next. The cached copy stands in only when the last one fails too. The URLs must
+/// serve the same file: they share the cache and its ETag.
 pub(crate) async fn fetch_cached_from<T: Send + 'static>(
     urls: &[&str],
     path: &Path,
@@ -857,9 +872,20 @@ pub(crate) async fn fetch_cached_from<T: Send + 'static>(
     let mut answer = None;
     for url in others {
         match fetch.get(url, &headers, Duration::from_secs(60)).await {
-            Ok(resp) if resp.status == 304 || (200..300).contains(&resp.status) => {
+            Ok(resp) if resp.status == 304 => {
                 answer = Some((url, Ok(resp)));
                 break;
+            }
+            Ok(resp) if (200..300).contains(&resp.status) => {
+                // Read once here to know; `settle` reads again. Only sources with a fallback pay.
+                let (check, body) = (Arc::clone(&read), resp.body.clone());
+                match blocking(move || check(&body).map(drop)).await? {
+                    Ok(()) => {
+                        answer = Some((url, Ok(resp)));
+                        break;
+                    }
+                    Err(e) => failed.push(format!("{url}: unusable data: {e:#}")),
+                }
             }
             Ok(resp) => failed.push(format!("{url}: HTTP {}", resp.status)),
             Err(e) => failed.push(format!("{url}: {e:#}")),
@@ -1644,6 +1670,38 @@ mod tests {
         .unwrap_err();
         let text = format!("{err:#}");
         assert!(text.contains("cdn: HTTP 403") && text.contains("HTTP 503"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_no_drop_table_moves_on_to_the_mirror() {
+        let cache = TestCache::new();
+        let path = cache.path();
+        fs::write(&path, r#"{"relics":[1]}"#).unwrap();
+        fs::write(path.with_extension("etag"), "\"old\"").unwrap();
+        let fetch = |site: &'static str| {
+            let get = move |url: &str, _: &[(&str, &str)], _: Duration| match url {
+                "site" => Ok(response(200, site, Some("\"site\""))),
+                _ => Ok(response(200, r#"{"relics":[2]}"#, Some("\"mirror\""))),
+            };
+            Mock(std::sync::Mutex::new(get))
+        };
+        for site in [r#"{"error":"rate limited"}"#, "<html>Bad gateway</html>"] {
+            fs::write(&path, r#"{"relics":[1]}"#).unwrap();
+            let (data, fresh) =
+                fetch_cached_from(&["site", "mirror"], &path, true, &fetch(site), drop_table_reader("relics"))
+                    .await
+                    .unwrap();
+            assert_eq!((data, fresh), (json!({"relics": [2]}), true), "the mirror's table, not {site}");
+        }
+
+        // Neither has one: the cached copy stands, untouched.
+        let none = Mock(std::sync::Mutex::new(|_: &str, _: &[(&str, &str)], _: Duration| {
+            Ok(response(200, r#"{"error":"down"}"#, None))
+        }));
+        let (data, fresh) =
+            fetch_cached_from(&["site", "mirror"], &path, true, &none, drop_table_reader("relics")).await.unwrap();
+        assert_eq!((data, fresh), (json!({"relics": [2]}), false));
+        assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"relics":[2]}"#);
     }
 
     async fn download_to_with<F>(url: &str, path: &Path, force: bool, get: F) -> Result<Value>
