@@ -43,6 +43,8 @@ const RELIC_EXPORTS: [&str; 2] = ["ExportRelics.json", "ExportRewards.json"];
 /// WFCD's copy of DE's drop tables: the names the game prints for relic drops, and every table a
 /// relic drops from today.
 const DROP_URL: &str = "https://drops.warframestat.us/data/";
+/// The same files in WFCD's repository (the site's own source), for when the site is down.
+const DROP_MIRROR_URL: &str = "https://raw.githubusercontent.com/WFCD/warframe-drop-data/gh-pages/data/";
 const DROP_TABLES: [&str; 12] = [
     "relics",
     "missionRewards",
@@ -349,9 +351,7 @@ async fn fetch_sources(force: bool) -> Sources {
         de_recipes(force),
         download_to_owned(REGIONS_URL.to_string(), cache.join("regions.json"), force),
         join_all(SYNDICATE_FILES.iter().map(|f| export(f))),
-        join_all(DROP_TABLES.iter().map(|t| {
-            download_to_owned(format!("{DROP_URL}{t}.json"), cache.join(format!("drops_{t}.json")), force)
-        })),
+        join_all(DROP_TABLES.iter().map(|t| download_drops(t, &cache, force))),
         join_all(crate::inventory::EXPORTS.iter().map(|f| export(f))),
         join_all(RELIC_EXPORTS.iter().map(|f| export(f))),
         crate::arbitration::download(force),
@@ -563,6 +563,13 @@ async fn download(name: &str, force: bool) -> Result<Value> {
 
 /// Fetches a JSON file into the cache. A copy younger than `MAX_AGE` is used as it is, an older
 /// one is revalidated with its ETag, and when the source cannot be reached the old copy will do.
+/// One of WFCD's drop tables, from the site or else its mirror.
+async fn download_drops(table: &str, cache: &Path, force: bool) -> Result<Value> {
+    let (site, mirror) = (format!("{DROP_URL}{table}.json"), format!("{DROP_MIRROR_URL}{table}.json"));
+    let path = cache.join(format!("drops_{table}.json"));
+    fetch_cached_from(&[&site, &mirror], &path, force, &Network, json_reader()).await.map(|(v, _)| v)
+}
+
 async fn download_to_owned(url: String, path: PathBuf, force: bool) -> Result<Value> {
     fetch_cached(&url, &path, force, &Network, json_reader()).await.map(|(v, _)| v)
 }
