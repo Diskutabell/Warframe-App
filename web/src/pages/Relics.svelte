@@ -14,6 +14,7 @@
   import { api } from "../lib/api";
   import { openDetails } from "../lib/app.svelte";
   import { fmt } from "../lib/format";
+  import { fissureTakes } from "../lib/game";
   import { loader } from "../lib/loader.svelte";
   import type { Fissures } from "../types/Fissures";
   import type { RelicView } from "../types/RelicView";
@@ -26,7 +27,7 @@
 
   const open = $derived(new Set((fissures.data?.fissures ?? []).filter((f) => !f.storm).map((f) => f.tier)));
   // Vaulted relics you hold crack like any other.
-  const isOpen = (r: RelicView) => (!r.vaulted || r.total > 0) && (open.has(r.era) || open.has("Omnia"));
+  const isOpen = (r: RelicView) => (!r.vaulted || r.total > 0) && fissureTakes(open, r.era);
   const rows = $derived.by(() => {
     const q = st.q.toLowerCase();
     let out = (page.data ?? []).filter((r) => (!st.era || r.era === st.era) && (!st.unvaulted || !r.vaulted) &&

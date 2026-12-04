@@ -25,8 +25,9 @@
 ### Fixed
 
 - **Omnia fissures no longer count as taking Requiem relics.** They take Lith, Meso, Neo and Axi
-  relics only. Relic details said "Fissure open now" for a Requiem relic while an Omnia fissure
-  was up, and the Fissures page counted and picked Requiem relics for Omnia fissures.
+  relics only. The Relics page and relic details said a Requiem relic could be cracked while an
+  Omnia fissure was up, and the Fissures page counted and picked Requiem relics for Omnia
+  fissures.
 - **Building from a checkout with Nix takes only the files git tracks.** Everything else in the
   folder, such as build output for other targets, used to be copied into the Nix store with the
   source.

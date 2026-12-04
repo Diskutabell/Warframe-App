@@ -85,6 +85,11 @@ export const missionScene = (mission: string | null | undefined) =>
 const RELICS: Record<string, string> = { Lith: "Lith", Meso: "Meso", Neo: "Neo", Axi: "Axi", Requiem: "Immortal" };
 export const relicIcon = (era: string | null | undefined) => (era && RELICS[era] ? `Relics/Relic${RELICS[era]}A.png` : null);
 
+/** Whether an open fissure takes a relic of `era`, given the open fissures' tiers: one of its own
+ *  tier, or an Omnia fissure, which takes every era but Requiem (as `world::fissure_takes`). */
+const OMNIA_ERAS = new Set(["Lith", "Meso", "Neo", "Axi"]);
+export const fissureTakes = (open: Set<string | null>, era: string) => open.has(era) || (OMNIA_ERAS.has(era) && open.has("Omnia"));
+
 /** The badge the game draws for a mastery rank: its own for rank 0, then one per three ranks
  *  (Rank1to3 ... Rank49to51, legendary ranks included). */
 export function mrBadge(rank: number | null | undefined): string | null {

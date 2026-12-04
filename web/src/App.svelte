@@ -22,11 +22,15 @@
     view.focus({ preventScroll: true });
   });
   // `#page?item=key` opens those details, on top of any the drawer shows (a link such as the World
-  // page's to a farming task). Only a new address counts: the drawer's own Back must not bring
-  // the key back.
+  // page's to a farming task). Only a new address counts: the drawer is read and changed
+  // untracked, so its own Back or a detail opened from it never brings the key back.
   $effect(() => {
     const item = route.params.get("item");
-    if (item && untrack(() => ui.drawer.at(-1) !== item)) openDetails(item);
+    if (item) {
+      untrack(() => {
+        if (ui.drawer.at(-1) !== item) openDetails(item);
+      });
+    }
   });
 
   // Not passive: a wheel click that glides must not also scroll natively.

@@ -571,13 +571,16 @@ async fn download_drops(table: &str, cache: &Path, force: bool) -> Result<Value>
 }
 
 /// A drop table file holds its table under its own name (`{"relics": [...]}`, as `prepare`
-/// expects): anything else, such as an error served as JSON, must neither replace the cached
-/// copy nor keep the mirror from being asked.
+/// expects), and an empty one counts as missing there: anything else, such as an error served
+/// as JSON or a table the scraper lost, must neither replace the cached copy nor keep the
+/// mirror from being asked.
 fn drop_table_reader(table: &str) -> Reader<Value> {
     let table = table.to_string();
     Arc::new(move |bytes: &[u8]| {
         let data: Value = serde_json::from_slice(bytes).context("invalid JSON")?;
-        let found = data.get(&table).is_some_and(|t| t.is_array() || t.is_object());
+        let found = data.get(&table).is_some_and(|t| {
+            t.as_array().is_some_and(|a| !a.is_empty()) || t.as_object().is_some_and(|o| !o.is_empty())
+        });
         found.then_some(data).with_context(|| format!("no {table} table in it"))
     })
 }
@@ -872,7 +875,9 @@ pub(crate) async fn fetch_cached_from<T: Send + 'static>(
     let mut answer = None;
     for url in others {
         match fetch.get(url, &headers, Duration::from_secs(60)).await {
-            Ok(resp) if resp.status == 304 => {
+            // A 304 means something only as the answer to the ETag sent (none is sent without a
+            // usable cached copy, or when forced).
+            Ok(resp) if resp.status == 304 && etag.is_some() => {
                 answer = Some((url, Ok(resp)));
                 break;
             }
@@ -1678,20 +1683,26 @@ mod tests {
         let path = cache.path();
         fs::write(&path, r#"{"relics":[1]}"#).unwrap();
         fs::write(path.with_extension("etag"), "\"old\"").unwrap();
-        let fetch = |site: &'static str| {
+        let fetch = |status: u16, site: &'static str| {
             let get = move |url: &str, _: &[(&str, &str)], _: Duration| match url {
-                "site" => Ok(response(200, site, Some("\"site\""))),
+                "site" => Ok(response(status, site, Some("\"site\""))),
                 _ => Ok(response(200, r#"{"relics":[2]}"#, Some("\"mirror\""))),
             };
             Mock(std::sync::Mutex::new(get))
         };
-        for site in [r#"{"error":"rate limited"}"#, "<html>Bad gateway</html>"] {
+        // Forced, as `build-catalog` asks: no ETag is sent, so a 304 answers nothing either.
+        for (status, site) in [
+            (200, r#"{"error":"rate limited"}"#),
+            (200, "<html>Bad gateway</html>"),
+            (200, r#"{"relics":[]}"#),
+            (304, ""),
+        ] {
             fs::write(&path, r#"{"relics":[1]}"#).unwrap();
             let (data, fresh) =
-                fetch_cached_from(&["site", "mirror"], &path, true, &fetch(site), drop_table_reader("relics"))
+                fetch_cached_from(&["site", "mirror"], &path, true, &fetch(status, site), drop_table_reader("relics"))
                     .await
                     .unwrap();
-            assert_eq!((data, fresh), (json!({"relics": [2]}), true), "the mirror's table, not {site}");
+            assert_eq!((data, fresh), (json!({"relics": [2]}), true), "the mirror's table, not {status} {site}");
         }
 
         // Neither has one: the cached copy stands, untouched.
