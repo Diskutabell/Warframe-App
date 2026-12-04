@@ -1409,3 +1409,5 @@ pre.lines:empty { display: none; }
   .plan-tags .era, .plan-tags .pill.vaulted, .relic-plan .pill .lbl { display: none; }
   .plan-chance { min-width: 56px; }
 }
+.dhead .copy-name { height: 24px; padding: 0 8px; font-size: var(--t-12); color: var(--muted); }
+.dhead .copy-name:hover { color: var(--text); }
