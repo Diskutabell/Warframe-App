@@ -538,6 +538,166 @@ pub fn board(view: &View) -> Board {
     }
 }
 
+// ------------------------------------------------------------------ relics to run for the board
+
+/// A part the board's equipment still misses that a relic can drop.
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct RunPart {
+    pub uid: String,
+    pub name: String,
+    /// How many more the board needs, after what is held and what the foundry is crafting.
+    pub need: i64,
+    /// The equipment on the board that needs it, by name.
+    pub goals: Vec<String>,
+}
+
+/// A missing part a relic offers, and its chance of being the relic's reward.
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct RunDrop {
+    pub uid: String,
+    pub name: String,
+    /// Percent at the run's refinement; null when the drop tables do not say.
+    pub chance: Option<f64>,
+}
+
+/// One relic at one refinement, and the chance that one opening of it rewards a missing part.
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub struct RelicRun {
+    pub relic: String,
+    pub era: String,
+    pub refinement: String,
+    /// Copies of the relic at this refinement held (0: a relic to farm first).
+    pub owned: i64,
+    pub vaulted: bool,
+    /// A fissure that takes it is open now.
+    pub open: bool,
+    /// Percent per opening, for one player; null when a chance is unknown. With n players
+    /// opening the same relic, one of them is offered a part with 1 - (1 - p)^n.
+    pub chance: Option<f64>,
+    pub parts: Vec<RunDrop>,
+    pub image: Option<String>,
+}
+
+/// The relic run planner: what the board's equipment misses and the relics that drop it.
+#[derive(Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct RelicRuns {
+    pub parts: Vec<RunPart>,
+    /// Most likely first.
+    pub runs: Vec<RelicRun>,
+    /// Without an inventory, only counts set by hand are known: every part looks missing.
+    pub inventory_known: bool,
+}
+
+const REFINEMENTS: [&str; 4] = ["Intact", "Exceptional", "Flawless", "Radiant"];
+
+/// Chances of different rewards of one relic add up; the published ones are rounded, so a total
+/// may come out a hair over 100. Unknown when any of them is.
+fn combined(chances: impl IntoIterator<Item = Option<f64>>) -> Option<f64> {
+    let mut sum = 0.0;
+    for c in chances {
+        sum += c.filter(|c| (0.0..=100.0).contains(c))?;
+    }
+    (sum <= 100.05).then(|| (sum.min(100.0) * 100.0).round() / 100.0)
+}
+
+/// Relics worth running for the board. The parts its equipment (not owned, not building) still
+/// misses are counted once across the board, after what is held and what the foundry is
+/// crafting; then every relic that drops one is listed at each refinement held, or intact when
+/// none is held. `open_eras` are the relic eras with a fissure open now.
+pub fn relic_runs(view: &View, open_eras: &HashSet<String>) -> RelicRuns {
+    // A relic reward may name a part's blueprint where the equipment names its crafted half.
+    let canon = |uid: &str| view.twins(uid)[0].to_string();
+    let mut crafting: HashMap<String, i64> = HashMap::new();
+    for f in view.inv.iter().flat_map(|i| &i.foundry) {
+        if let Some(r) = f.recipe.as_deref() {
+            *crafting.entry(canon(r)).or_insert(0) += 1;
+        }
+    }
+    let mut demand: IndexMap<String, (i64, Vec<String>)> = IndexMap::new();
+    for task in &view.manual.tasks {
+        let Some(it) = view.cat.items.get(&task.uid) else { continue };
+        let st = view.item_status(it);
+        if st.owned.unwrap_or(0) > 0 || st.building {
+            continue;
+        }
+        for c in it.components.iter().filter(|c| c.kind == ComponentKind::Part) {
+            let uid = canon(&c.uid);
+            if view.cat.parts.get(&uid).is_none_or(|p| p.relics.is_empty()) {
+                continue;
+            }
+            let (need, goals) = demand.entry(uid).or_default();
+            *need += c.count;
+            if !goals.contains(&it.name) {
+                goals.push(it.name.clone());
+            }
+        }
+    }
+    let mut parts: Vec<RunPart> = demand
+        .into_iter()
+        .filter_map(|(uid, (need, goals))| {
+            let have = view.count(&uid) + crafting.get(&uid).copied().unwrap_or(0);
+            let name = view.cat.parts.get(&uid).map_or_else(|| view.cat.name_of(&uid), |p| p.name.clone());
+            (have < need).then(|| RunPart { uid, name, need: need - have, goals })
+        })
+        .collect();
+    parts.sort_by(|a, b| a.name.cmp(&b.name));
+
+    let missing: HashMap<&str, &str> = parts.iter().map(|p| (p.uid.as_str(), p.name.as_str())).collect();
+    let open = |era: &str| open_eras.contains(era) || open_eras.contains("Omnia");
+    let mut runs = Vec::new();
+    for (relic, rel) in &view.cat.relics {
+        let targets: Vec<(String, &gamedata::RelicReward)> =
+            rel.rewards.iter().map(|r| (canon(&r.uid), r)).filter(|(u, _)| missing.contains_key(u.as_str())).collect();
+        if targets.is_empty() {
+            continue;
+        }
+        let held: Vec<(String, i64)> =
+            rel.uids.iter().map(|(r, u)| (r.clone(), view.count(u))).filter(|(_, n)| *n > 0).collect();
+        let refinements = if held.is_empty() { vec![("Intact".to_string(), 0)] } else { held };
+        for (refinement, owned) in refinements {
+            // The same part twice in one relic (rare) is one drop with both chances.
+            let mut drops: IndexMap<&str, Vec<Option<f64>>> = IndexMap::new();
+            for (uid, r) in &targets {
+                drops.entry(uid.as_str()).or_default().push(r.chance.get(&refinement).copied().flatten());
+            }
+            let mut parts: Vec<RunDrop> = drops
+                .into_iter()
+                .map(|(uid, chances)| RunDrop {
+                    uid: uid.to_string(),
+                    name: missing[uid].to_string(),
+                    chance: combined(chances),
+                })
+                .collect();
+            parts.sort_by(|a, b| a.name.cmp(&b.name));
+            runs.push(RelicRun {
+                relic: relic.clone(),
+                era: rel.era.clone(),
+                chance: combined(parts.iter().map(|p| p.chance)),
+                refinement,
+                owned,
+                vaulted: rel.vaulted,
+                open: open(&rel.era) && (!rel.vaulted || owned > 0),
+                parts,
+                image: gamedata::image_url(rel.image.as_deref()),
+            });
+        }
+    }
+    let order = |r: &str| REFINEMENTS.iter().position(|x| *x == r).unwrap_or(REFINEMENTS.len());
+    runs.sort_by(|a, b| {
+        b.chance
+            .unwrap_or(-1.0)
+            .total_cmp(&a.chance.unwrap_or(-1.0))
+            .then_with(|| a.relic.cmp(&b.relic))
+            .then_with(|| order(&a.refinement).cmp(&order(&b.refinement)))
+    });
+    RelicRuns { parts, runs, inventory_known: view.inv.is_some() }
+}
+
 /// For the sidebar: how many tasks there are and how many are done, and the board's `sig`.
 #[derive(Serialize, TS)]
 #[ts(export)]
@@ -1121,5 +1281,98 @@ mod tests {
         assert_eq!(b["tasks"][3]["kind"], "unknown");
         assert_eq!(summary(&v)["sig"], b["sig"]);
         assert_eq!(done(&v), HashSet::from([FIBER.to_string(), RUBEDO.to_string()]));
+    }
+
+    /// The test catalog with two relics: Axi A1 drops both Ash Prime parts, Lith B2 (vaulted)
+    /// the chassis only.
+    fn relic_catalog() -> gamedata::Catalog {
+        let reward = |uid: &str, name: &str, chance: f64| json!({"rarity": "Rare", "chance": chance, "item": {"uniqueName": uid, "name": name}});
+        gamedata::build(&IndexMap::from([
+            (
+                "Warframes".to_string(),
+                json!([{"uniqueName": ASH, "name": "Ash Prime", "masterable": true, "isPrime": true,
+                        "components": [{"uniqueName": BP}, {"uniqueName": CHASSIS},
+                                       {"uniqueName": CELL, "itemCount": 2}]}]),
+            ),
+            ("Misc".to_string(), json!([{"uniqueName": CELL, "name": "Orokin Cell"}])),
+            (
+                "Relics".to_string(),
+                json!([
+                    {"uniqueName": "/R/A1I", "name": "Axi A1 Intact", "vaulted": false,
+                     "rewards": [reward(BP, "Ash Prime Blueprint", 11.0), reward(CHASSIS_BP, "Ash Prime Chassis Blueprint", 2.0)]},
+                    {"uniqueName": "/R/A1R", "name": "Axi A1 Radiant", "vaulted": false,
+                     "rewards": [reward(BP, "Ash Prime Blueprint", 20.0), reward(CHASSIS_BP, "Ash Prime Chassis Blueprint", 10.0)]},
+                    {"uniqueName": "/R/B2I", "name": "Lith B2 Intact", "vaulted": true,
+                     "rewards": [reward(CHASSIS_BP, "Ash Prime Chassis Blueprint", 25.33)]},
+                ]),
+            ),
+        ]))
+    }
+
+    /// "relic refinement chance owned open" per run.
+    fn runs(v: &View, open: &[&str]) -> (Value, Vec<String>) {
+        let open = open.iter().map(|e| e.to_string()).collect();
+        let r = json(super::relic_runs(v, &open));
+        let lines = r["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| {
+                format!(
+                    "{} {} {} {} {}",
+                    x["relic"].as_str().unwrap(),
+                    x["refinement"].as_str().unwrap(),
+                    x["chance"],
+                    x["owned"],
+                    x["open"]
+                )
+            })
+            .collect();
+        (r, lines)
+    }
+
+    #[test]
+    fn relic_runs_follow_the_parts_the_board_misses() {
+        // Nothing known: both parts are missing, and every relic that drops one is a run, intact.
+        let v = view_of(relic_catalog(), None, &[ASH]);
+        let (r, lines) = runs(&v, &["Lith"]);
+        assert_eq!(r["inventoryKnown"], false);
+        let parts: Vec<(&str, i64)> = r["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["name"].as_str().unwrap(), p["need"].as_i64().unwrap()))
+            .collect();
+        assert_eq!(parts, [("Ash Prime Blueprint", 1), ("Ash Prime Chassis Blueprint", 1)]);
+        assert_eq!(r["parts"][0]["goals"], json!(["Ash Prime"]));
+        // Lith is open, but a vaulted relic nobody holds cannot be cracked.
+        assert_eq!(lines, ["Lith B2 Intact 25.33 0 false", "Axi A1 Intact 13.0 0 false"]);
+
+        // The chassis held and two radiant Axi A1: only the blueprint is missing, at the
+        // refinement held.
+        let v = view_of(relic_catalog(), Some(inventory(&[(CHASSIS_BP, 1), ("/R/A1R", 2)])), &[ASH]);
+        let (r, lines) = runs(&v, &["Axi"]);
+        assert_eq!(r["inventoryKnown"], true);
+        assert_eq!(r["parts"].as_array().unwrap().len(), 1);
+        assert_eq!(lines, ["Axi A1 Radiant 20.0 2 true"]);
+        assert_eq!(r["runs"][0]["parts"], json!([{"uid": BP, "name": "Ash Prime Blueprint", "chance": 20.0}]));
+
+        // The chassis crafting in the foundry counts as held; Ash Prime owned needs nothing.
+        let mut inv = inventory(&[]);
+        inv.foundry.push(FoundryEntry { recipe: Some(CHASSIS_BP.into()), done: None });
+        let (_, lines) = runs(&view_of(relic_catalog(), Some(inv), &[ASH]), &[]);
+        assert_eq!(lines, ["Axi A1 Intact 11.0 0 false"]);
+        let mut inv = inventory(&[]);
+        inv.equipment.insert(ASH.into(), crate::sources::Equipment { count: 1, xp: 0 });
+        let (r, _) = runs(&view_of(relic_catalog(), Some(inv), &[ASH]), &[]);
+        assert_eq!((r["parts"].as_array().unwrap().len(), r["runs"].as_array().unwrap().len()), (0, 0));
+    }
+
+    #[test]
+    fn relic_chances_add_up_unless_one_is_unknown() {
+        assert_eq!(combined([Some(11.0), Some(2.0)]), Some(13.0));
+        assert_eq!(combined([Some(50.0), Some(50.04)]), Some(100.0), "rounding in the tables");
+        assert_eq!(combined([Some(11.0), None]), None);
+        assert_eq!(combined([Some(80.0), Some(30.0)]), None, "not a relic's table");
     }
 }
